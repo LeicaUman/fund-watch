@@ -321,9 +321,18 @@ def save_state(state: dict) -> None:
 # ---------------------------------------------------------------- 推送
 
 
+def clean_key(raw: str | None) -> str:
+    """去掉首尾空白和可能混进来的 BOM（PowerShell 管道/编辑器常带）。"""
+    return (raw or "").replace("\ufeff", "").strip()
+
+
 def send_serverchan(sendkey: str, title: str, desp: str) -> bool:
+    sendkey = clean_key(sendkey)
     if not sendkey:
         log("SERVERCHAN_KEY 未配置，跳过推送")
+        return False
+    if not sendkey.startswith("SCT"):
+        log(f"SERVERCHAN_KEY 格式可疑（长度 {len(sendkey)}，应以 SCT 开头）")
         return False
     body = urlencode({"title": title, "desp": desp}).encode("utf-8")
     req = Request(
@@ -502,7 +511,7 @@ def run_noon(state) -> int:
 
     title, desp = render_noon(market, bond, navs)
     log(f"推送早盘复盘: {title}")
-    if not send_serverchan(os.environ.get("SERVERCHAN_KEY", "").strip(), title, desp):
+    if not send_serverchan(os.environ.get("SERVERCHAN_KEY", ""), title, desp):
         return 0
 
     state["noon_date"] = today
@@ -554,7 +563,7 @@ def run_close(state, dry_run: bool) -> int:
         print(desp)
         return 0
 
-    if not send_serverchan(os.environ.get("SERVERCHAN_KEY", "").strip(), title, desp):
+    if not send_serverchan(os.environ.get("SERVERCHAN_KEY", ""), title, desp):
         return 0
 
     state["levels"] = levels_after
