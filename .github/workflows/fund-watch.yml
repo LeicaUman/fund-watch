@@ -1,23 +1,22 @@
-name: 基金估值监控
+name: 基金监控
 
 on:
   schedule:
-    # 北京时间 11:00（周一至周五）-> 上午预警
-    - cron: '0 3 * * 1-5'
-    # 北京时间 14:35（周一至周五）-> 决策时点
-    - cron: '35 6 * * 1-5'
+    # 北京时间 12:00（早盘收盘后）-> 大盘 + 债市 + 基金最新净值
+    - cron: '0 4 * * 1-5'
+    # 北京时间 22:00 -> 当日净值确认
+    - cron: '0 14 * * 1-5'
+    # 北京时间 23:00 -> 净值没在 22:00 更新时的兜底（state 里有 close_date 自动去重）
+    - cron: '0 15 * * 1-5'
   workflow_dispatch:
     inputs:
-      slot:
-        description: '推送文案抬头（留空则用「手动测试」）'
-        required: false
-        default: ''
+      mode:
+        description: '推送模式'
+        type: choice
+        options: ['close', 'noon']
+        default: 'close'
       dry_run:
-        description: '只判档打印，不推送'
-        type: boolean
-        default: false
-      allow_stale:
-        description: '允许非当日估值（周末/节假日手动测试用）'
+        description: '只打印，不推送'
         type: boolean
         default: false
 
@@ -25,7 +24,7 @@ on:
 permissions:
   contents: write
 
-# 两个 cron 万一撞在一起，串行跑，避免并发写状态文件
+# 三个 cron 万一撞一起，串行跑，避免并发写状态文件
 concurrency:
   group: fund-watch
   cancel-in-progress: false
@@ -43,17 +42,17 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: 抓取估值并推送
+      - name: 抓取并推送
         env:
           SERVERCHAN_KEY: ${{ secrets.SERVERCHAN_KEY }}
           SCHEDULE_CRON: ${{ github.event.schedule }}
-          INPUT_SLOT: ${{ inputs.slot }}
+          INPUT_MODE: ${{ inputs.mode }}
           DRY_RUN: ${{ inputs.dry_run }}
-          ALLOW_STALE: ${{ inputs.allow_stale }}
-        # 脚本内部已兜底：任何抓取/解析异常都 exit 0，不会让 run 变红
+          DEBUG: ${{ inputs.dry_run && '1' || '' }}
+        # 脚本内部已兜底：抓取/解析/非交易日异常一律 exit 0，不会让 run 变红
         run: python scripts/fund_watch.py
 
-      - name: 回写档位状态
+      - name: 回写状态
         if: ${{ !inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -64,5 +63,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .github/state
-          git commit -m "chore(state): 回写推送档位 [skip ci]"
+          git commit -m "chore(state): 回写推送状态 [skip ci]"
           git push
