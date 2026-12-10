@@ -1,0 +1,68 @@
+name: 基金估值监控
+
+on:
+  schedule:
+    # 北京时间 11:00（周一至周五）-> 上午预警
+    - cron: '0 3 * * 1-5'
+    # 北京时间 14:35（周一至周五）-> 决策时点
+    - cron: '35 6 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: '推送文案抬头（留空则用「手动测试」）'
+        required: false
+        default: ''
+      dry_run:
+        description: '只判档打印，不推送'
+        type: boolean
+        default: false
+      allow_stale:
+        description: '允许非当日估值（周末/节假日手动测试用）'
+        type: boolean
+        default: false
+
+# 需要回写 .github/state，所以给写权限（GITHUB_TOKEN 推的提交不会再触发 workflow）
+permissions:
+  contents: write
+
+# 两个 cron 万一撞在一起，串行跑，避免并发写状态文件
+concurrency:
+  group: fund-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 准备 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 抓取估值并推送
+        env:
+          SERVERCHAN_KEY: ${{ secrets.SERVERCHAN_KEY }}
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          INPUT_SLOT: ${{ inputs.slot }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ALLOW_STALE: ${{ inputs.allow_stale }}
+        # 脚本内部已兜底：任何抓取/解析异常都 exit 0，不会让 run 变红
+        run: python scripts/fund_watch.py
+
+      - name: 回写档位状态
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain .github/state)" ]; then
+            echo "状态无变化，跳过提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/state
+          git commit -m "chore(state): 回写推送档位 [skip ci]"
+          git push
